@@ -1,1 +1,29 @@
+# Git files
+.git
+.gitignore
 
+# Environment files
+.env
+.env.*
+**/.env
+*/.env.
+
+# Editor files
+.vscode/
+.idea/
+
+# Documentation and testing
+README.md
+test-db.php
+
+# Temporary files
+*.log
+*.tmp
+*.bak
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Unnecessary dependencies
+node_modules/
