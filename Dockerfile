@@ -17,7 +17,8 @@ COPY public/ /var/www/html/
 COPY src/ /var/www/src/
 
 # Set ownership for the application files
-RUN chown -R www-data:www-data /var/www/html /var/www/src
+RUN mkdir -p /var/www/uploads \
+    && chown -R www-data:www-data /var/www/html /var/www/src /var/www/uploads
 
 # Configure Apache to listen on Render's assigned port
 # Defaults to 10000 if PORT is not set
