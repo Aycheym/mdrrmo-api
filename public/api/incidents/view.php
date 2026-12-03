@@ -121,12 +121,10 @@ try {
             latitude,
             longitude,
             gps_accuracy,
+            photo_path,
             status,
             reported_at,
-            updated_at,
-            photo_path,
-            photo_mime_type,
-            photo_data
+            updated_at
         FROM public.emergency_incidents
         WHERE incident_id = :id
         LIMIT 1
