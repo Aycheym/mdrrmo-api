@@ -2,120 +2,240 @@
 declare(strict_types=1);
 
 /**
- * MDRRMO incident list API.
- * GET /api/incidents/list.php?status=reported&type=Flood&limit=100
+ * MDRRMO Response Emergency System
+ * Incident List API
+ *
+ * GET /api/incidents/list.php
+ *
+ * Optional query parameters:
+ * ?emergency_type=Flood   (or ?type=Flood)
+ * ?status=reported
+ * ?limit=100              (1-500)
+ * ?page=1
  */
 
+// ==========================================
+// 1. CORS CONFIGURATION
+// ==========================================
+
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+
+// Add your Command Center's origin here if it is hosted elsewhere.
+$allowedOrigins = [
+    'https://mdrrmo-constituents-bmwe.hatchable.site'
+];
+
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+
+if (in_array($origin, $allowedOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . $origin);
+}
+
+header('Vary: Origin');
 header('Access-Control-Allow-Methods: GET, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, Accept');
+header('Access-Control-Max-Age: 86400');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
-function mdrrmoIncidentListResponse(int $statusCode, array $payload): never
+// ==========================================
+// 2. JSON RESPONSE FUNCTION
+// ==========================================
+
+function jsonResponse(int $status, array $data): never
 {
-    http_response_code($statusCode);
-    echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    http_response_code($status);
+
+    echo json_encode(
+        $data,
+        JSON_UNESCAPED_SLASHES |
+        JSON_UNESCAPED_UNICODE |
+        JSON_INVALID_UTF8_SUBSTITUTE
+    );
+
     exit;
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
+// ==========================================
+// 3. HANDLE OPTIONS REQUEST
+// ==========================================
+
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+// ==========================================
+// 4. ALLOW GET REQUEST ONLY
+// ==========================================
+
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     header('Allow: GET, OPTIONS');
-    mdrrmoIncidentListResponse(405, [
+
+    jsonResponse(405, [
         'success' => false,
-        'message' => 'Method not allowed. Use GET to retrieve incident reports.'
+        'message' => 'Method not allowed. Use GET.'
     ]);
 }
 
+// ==========================================
+// 5. DATABASE CONNECTION
+// ==========================================
+
 try {
-    require_once _DIR_ . '/../../../src/db_connect.php';
+
+    // Shared helper: src/db_connect.php (two levels up from api/incidents).
+    require_once __DIR__ . '/../../src/db_connect.php';
+
+    if (!function_exists('getDatabaseConnection')) {
+        throw new RuntimeException(
+            'Database connection function not found.'
+        );
+    }
+
     $pdo = getDatabaseConnection();
 
-    // Keep existing incident listing available before the additive photo migration runs.
-    $photoTableExists = $pdo
-        ->query("SELECT to_regclass('public.incident_photos') IS NOT NULL")
-        ->fetchColumn();
-
-    if ($photoTableExists) {
-        $photoSelect = ",
-            CASE
-                WHEN p.incident_id IS NULL THEN NULL
-                ELSE 'https://mdrrmo-api-w643.onrender.com/api/incidents/photo.php?incident_id='
-                     || i.incident_id::text
-            END AS photo_url";
-        $photoJoin = " LEFT JOIN public.incident_photos p ON p.incident_id = i.incident_id";
-    } else {
-        $photoSelect = ", NULL::text AS photo_url";
-        $photoJoin = "";
+    if (!$pdo instanceof PDO) {
+        throw new RuntimeException(
+            'Invalid database connection.'
+        );
     }
 
-    $sql = "
-        SELECT
-            i.incident_id,
-            i.emergency_type,
-            i.description,
-            i.persons_affected,
-            i.latitude,
-            i.longitude,
-            i.gps_accuracy,
-            i.status,
-            i.reported_at
-            $photoSelect
-        FROM public.emergency_incidents i
-        $photoJoin
-        WHERE 1 = 1
-    ";
+    // ==========================================
+    // 6. PAGINATION
+    // ==========================================
 
+    $limit = filter_input(INPUT_GET, 'limit', FILTER_VALIDATE_INT);
+
+    $limit = ($limit === false || $limit === null)
+        ? 100
+        : max(1, min($limit, 500));
+
+    $page = filter_input(INPUT_GET, 'page', FILTER_VALIDATE_INT);
+
+    $page = ($page === false || $page === null)
+        ? 1
+        : max(1, $page);
+
+    $offset = ($page - 1) * $limit;
+
+    // ==========================================
+    // 7. OPTIONAL FILTERS
+    // ==========================================
+
+    $where = [];
     $params = [];
 
-    if (isset($_GET['status']) && trim((string)$_GET['status']) !== '') {
-        $sql .= ' AND LOWER(i.status) = LOWER(:status)';
-        $params[':status'] = trim((string)$_GET['status']);
+    // Filter by emergency type (accepts emergency_type or type).
+    $emergencyType = trim(
+        (string)($_GET['emergency_type'] ?? $_GET['type'] ?? '')
+    );
+
+    if ($emergencyType !== '') {
+        $where[] = 'LOWER(emergency_type) = LOWER(:emergency_type)';
+        $params[':emergency_type'] = $emergencyType;
     }
 
-    if (isset($_GET['type']) && trim((string)$_GET['type']) !== '') {
-        $sql .= ' AND LOWER(i.emergency_type) = LOWER(:type)';
-        $params[':type'] = trim((string)$_GET['type']);
+    // Filter by status.
+    $status = trim((string)($_GET['status'] ?? ''));
+
+    if ($status !== '') {
+        $where[] = 'LOWER(status) = LOWER(:status)';
+        $params[':status'] = $status;
     }
 
-    $requestedLimit = filter_input(INPUT_GET, 'limit', FILTER_VALIDATE_INT);
-    if ($requestedLimit === false || $requestedLimit === null) {
-        $requestedLimit = 100;
+    $whereSQL = '';
+
+    if (!empty($where)) {
+        $whereSQL = ' WHERE ' . implode(' AND ', $where);
     }
-    $limit = max(1, min(500, $requestedLimit));
-    $sql .= ' ORDER BY i.reported_at DESC NULLS LAST, i.incident_id DESC LIMIT ' . $limit;
+
+    // ==========================================
+    // 8. RETRIEVE INCIDENTS
+    // ==========================================
+
+    // The table has no photo_data column, so photo_stored is based on
+    // photo_path. A comma is required after updated_at.
+    $sql = "
+        SELECT
+            incident_id,
+            emergency_type,
+            description,
+            persons_affected,
+            latitude,
+            longitude,
+            gps_accuracy,
+            photo_path,
+            status,
+            reported_at,
+            updated_at,
+            (photo_path IS NOT NULL AND photo_path <> '') AS photo_stored
+        FROM public.emergency_incidents
+        {$whereSQL}
+        ORDER BY reported_at DESC NULLS LAST, incident_id DESC
+        LIMIT {$limit}
+        OFFSET {$offset}
+    ";
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
+
     $incidents = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    // ==========================================
+    // 9. CONVERT DATA TYPES
+    // ==========================================
+
     foreach ($incidents as &$incident) {
+
         $incident['incident_id'] = (int)$incident['incident_id'];
-        if (isset($incident['persons_affected']) && is_numeric($incident['persons_affected'])) {
-            $incident['persons_affected'] = (int)$incident['persons_affected'];
+
+        if ($incident['persons_affected'] !== null) {
+            $incident['persons_affected'] =
+                (int)$incident['persons_affected'];
         }
+
         foreach (['latitude', 'longitude', 'gps_accuracy'] as $field) {
-            if (isset($incident[$field]) && is_numeric($incident[$field])) {
+            if (
+                isset($incident[$field]) &&
+                $incident[$field] !== '' &&
+                is_numeric($incident[$field])
+            ) {
                 $incident[$field] = (float)$incident[$field];
+            } else {
+                $incident[$field] = null;
             }
         }
+
+        // PostgreSQL may return booleans as strings or as real booleans.
+        $incident['photo_stored'] = filter_var(
+            $incident['photo_stored'],
+            FILTER_VALIDATE_BOOLEAN
+        );
     }
+
     unset($incident);
 
-    mdrrmoIncidentListResponse(200, [
+    // ==========================================
+    // 10. RETURN SUCCESS RESPONSE
+    // ==========================================
+
+    jsonResponse(200, [
         'success' => true,
         'message' => 'Emergency reports retrieved successfully.',
         'count' => count($incidents),
+        'page' => $page,
+        'limit' => $limit,
         'data' => $incidents
     ]);
+
 } catch (Throwable $e) {
-    error_log('MDRRMO incident list API error: ' . $e->getMessage());
-    mdrrmoIncidentListResponse(500, [
+
+    // Keep technical errors in Render logs.
+    error_log(
+        'MDRRMO incident list API error: ' . $e->getMessage()
+    );
+
+    jsonResponse(500, [
         'success' => false,
         'message' => 'Unable to retrieve incident reports. Check the Render server logs.'
     ]);
