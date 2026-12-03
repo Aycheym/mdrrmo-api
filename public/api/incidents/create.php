@@ -149,7 +149,8 @@ try {
             respond(422, ['success' => false, 'message' => 'Upload a JPEG, PNG, WEBP, or GIF image.']);
         }
 
-        $uploadDir = __DIR__ . '/../../uploads/incidents';
+        // Store uploaded photos outside Apache's public document root.
+        $uploadDir = dirname(__DIR__, 3) . '/uploads/incidents';
 
         if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
             throw new RuntimeException('Could not create upload directory.');
