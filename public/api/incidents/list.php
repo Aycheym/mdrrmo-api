@@ -192,6 +192,11 @@ try {
     foreach ($incidents as &$incident) {
 
         $incident['incident_id'] = (int)$incident['incident_id'];
+        $incidentYear = !empty($incident['reported_at'])
+            ? date('Y', strtotime((string)$incident['reported_at']))
+            : date('Y');
+        $incident['reference_number'] = 'MDRRMO-' . $incidentYear . '-' .
+            str_pad((string)$incident['incident_id'], 6, '0', STR_PAD_LEFT);
 
         if ($incident['persons_affected'] !== null) {
             $incident['persons_affected'] =
