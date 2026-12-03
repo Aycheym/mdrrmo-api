@@ -84,7 +84,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
 try {
 
     // Shared helper: src/db_connect.php (two levels up from api/incidents).
-    require_once __DIR__ . '/../../src/db_connect.php';
+    $dbHelperPath = dirname(__DIR__, 3) . '/src/db_connect.php';
+    if (!is_file($dbHelperPath)) {
+        throw new RuntimeException('Database helper file was not found at /var/www/src/db_connect.php.');
+    }
+    require_once $dbHelperPath;
 
     if (!function_exists('getDatabaseConnection')) {
         throw new RuntimeException(
