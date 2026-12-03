@@ -43,7 +43,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $savedPhotoFile = null;
 
 try {
-    require_once __DIR__ . '/../../src/db_connect.php';
+    $dbHelperPath = dirname(__DIR__, 3) . '/src/db_connect.php';
+    if (!is_file($dbHelperPath)) {
+        throw new RuntimeException('Database helper file was not found at /var/www/src/db_connect.php.');
+    }
+    require_once $dbHelperPath;
 
     if (!function_exists('getDatabaseConnection')) {
         throw new RuntimeException('Database connection helper was not loaded.');
@@ -226,6 +230,7 @@ try {
         'success' => true,
         'message' => 'Emergency report submitted successfully.',
         'incident_id' => (int)$incident['incident_id'],
+        'reference_number' => 'MDRRMO-' . date('Y') . '-' . str_pad((string)$incident['incident_id'], 6, '0', STR_PAD_LEFT),
         'reported_at' => $incident['reported_at']
     ]);
 
