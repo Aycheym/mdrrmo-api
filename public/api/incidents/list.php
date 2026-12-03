@@ -22,7 +22,7 @@ declare(strict_types=1);
 // ==========================================
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: https://mdrrmo-community.hatchable.site');
+header('Access-Control-Allow-Origin: https://mdrrmo-constituents-bmwe.hatchable.site');
 header('Vary: Origin');
 header('Access-Control-Allow-Methods: GET, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization, Accept');
