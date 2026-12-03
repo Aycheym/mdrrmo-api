@@ -1,245 +1,89 @@
 <?php
 declare(strict_types=1);
 
-// ==========================================
-// 1. CORS CONFIGURATION
-// ==========================================
+/**
+* MDRRMO Response Emergency System
+* PostgreSQL connection helper.
+*
+* Requires DATABASE_URL in Render environment variables.
+*/
 
-header('Content-Type: application/json; charset=utf-8');
+if (!function_exists('getDatabaseConnection')) {
+   function getDatabaseConnection(): PDO
+   {
+       static $pdo = null;
 
-$allowedOrigins = [
-    'https://mdrrmo-constituents-bmwe.hatchable.site'
-];
+       if ($pdo instanceof PDO) {
+           return $pdo;
+       }
 
-$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+       $databaseUrl = getenv('DATABASE_URL');
 
-if (in_array($origin, $allowedOrigins, true)) {
-    header('Access-Control-Allow-Origin: ' . $origin);
-}
+       if (!$databaseUrl) {
+           error_log('MDRRMO: DATABASE_URL is not configured.');
+           throw new RuntimeException(
+               'Database configuration is unavailable.'
+           );
+       }
 
-header('Vary: Origin');
-header('Access-Control-Allow-Methods: GET, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, Accept');
-header('Access-Control-Max-Age: 86400');
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+       $db = parse_url($databaseUrl);
 
-// ==========================================
-// 2. JSON RESPONSE FUNCTION
-// ==========================================
+       if (
+           $db === false ||
+           empty($db['host']) ||
+           empty($db['user']) ||
+           !isset($db['pass']) ||
+           empty($db['path']) ||
+           $db['path'] === '/'
+       ) {
+           error_log('MDRRMO: Invalid DATABASE_URL.');
+           throw new RuntimeException(
+               'Database configuration is invalid.'
+           );
+       }
 
-function jsonResponse(int $status, array $data): void
-{
-    http_response_code($status);
+       $host = $db['host'];
+       $port = (int) ($db['port'] ?? 5432);
+       $username = rawurldecode($db['user']);
+       $password = rawurldecode($db['pass']);
+       $database = rawurldecode(ltrim($db['path'], '/'));
 
-    echo json_encode(
-        $data,
-        JSON_UNESCAPED_SLASHES |
-        JSON_UNESCAPED_UNICODE |
-        JSON_INVALID_UTF8_SUBSTITUTE
-    );
+       $query = [];
+       parse_str($db['query'] ?? '', $query);
 
-    exit;
-}
+       $sslmode = $query['sslmode']
+           ?? getenv('PGSSLMODE')
+           ?: 'require';
 
-// ==========================================
-// 3. HANDLE OPTIONS REQUEST
-// ==========================================
+       $dsn = sprintf(
+           'pgsql:host=%s;port=%d;dbname=%s;sslmode=%s',
+           $host,
+           $port,
+           $database,
+           $sslmode
+       );
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(204);
-    exit;
-}
+       try {
+           $pdo = new PDO($dsn, $username, $password, [
+               PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+               PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+               PDO::ATTR_EMULATE_PREPARES => false,
+               PDO::ATTR_TIMEOUT => 10
+           ]);
 
-// ==========================================
-// 4. ALLOW GET REQUEST ONLY
-// ==========================================
+           return $pdo;
 
-if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
-    jsonResponse(405, [
-        'success' => false,
-        'message' => 'Method not allowed. Use GET.'
-    ]);
-}
+       } catch (PDOException $e) {
+           error_log(
+               'MDRRMO PostgreSQL connection failed: ' .
+               $e->getMessage()
+           );
 
-// ==========================================
-// 5. DATABASE CONNECTION
-// ==========================================
-
-try {
-
-    require_once _DIR_ . '/db_connection.php';
-
-    if (!function_exists('getDatabaseConnection')) {
-        throw new RuntimeException(
-            'Database connection function not found.'
-        );
-    }
-
-    $pdo = getDatabaseConnection();
-
-    if (!$pdo instanceof PDO) {
-        throw new RuntimeException(
-            'Invalid database connection.'
-        );
-    }
-
-    $pdo->setAttribute(
-        PDO::ATTR_ERRMODE,
-        PDO::ERRMODE_EXCEPTION
-    );
-
-    // ==========================================
-    // 6. PAGINATION
-    // ==========================================
-
-    $limit = filter_input(
-        INPUT_GET,
-        'limit',
-        FILTER_VALIDATE_INT
-    );
-
-    $limit = ($limit === false || $limit === null)
-        ? 100
-        : max(1, min($limit, 500));
-
-    $page = filter_input(
-        INPUT_GET,
-        'page',
-        FILTER_VALIDATE_INT
-    );
-
-    $page = ($page === false || $page === null)
-        ? 1
-        : max(1, $page);
-
-    $offset = ($page - 1) * $limit;
-
-    // ==========================================
-    // 7. OPTIONAL FILTERS
-    // ==========================================
-
-    $where = [];
-    $params = [];
-
-    // Filter by emergency type
-    $emergencyType = trim(
-        (string) ($_GET['emergency_type'] ?? '')
-    );
-
-    if ($emergencyType !== '') {
-        $where[] = 'emergency_type = :emergency_type';
-        $params[':emergency_type'] = $emergencyType;
-    }
-
-    // Filter by status
-    $status = trim(
-        (string) ($_GET['status'] ?? '')
-    );
-
-    if ($status !== '') {
-        $where[] = 'status = :status';
-        $params[':status'] = $status;
-    }
-
-    // Build WHERE clause
-    $whereSQL = '';
-
-    if (!empty($where)) {
-        $whereSQL = ' WHERE ' . implode(' AND ', $where);
-    }
-
-    // ==========================================
-    // 8. RETRIEVE INCIDENTS
-    // ==========================================
-
-    $sql = "
-        SELECT
-            incident_id,
-            emergency_type,
-            description,
-            persons_affected,
-            latitude,
-            longitude,
-            gps_accuracy,
-            photo_path,
-            status,
-            reported_at,
-            updated_at
-            (photo_data IS NOT NULL) AS photo_stored
-        FROM public.emergency_incidents
-        {$whereSQL}
-        ORDER BY reported_at DESC
-        LIMIT {$limit}
-        OFFSET {$offset}
-    ";
-
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute($params);
-
-    $incidents = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-    // ==========================================
-    // 9. CONVERT DATA TYPES
-    // ==========================================
-
-    foreach ($incidents as &$incident) {
-
-        $incident['incident_id'] =
-            (int) $incident['incident_id'];
-
-        if ($incident['persons_affected'] !== null) {
-            $incident['persons_affected'] =
-                (int) $incident['persons_affected'];
-        }
-
-        foreach ([
-            'latitude',
-            'longitude',
-            'gps_accuracy'
-        ] as $field) {
-
-            if (
-                isset($incident[$field]) &&
-                $incident[$field] !== '' &&
-                is_numeric($incident[$field])
-            ) {
-                $incident[$field] = (float) $incident[$field];
-            } else {
-                $incident[$field] = null;
-            }
-        }
-
-        // PostgreSQL may return boolean values as strings.
-        $incident['photo_stored'] = filter_var(
-            $incident['photo_stored'],
-            FILTER_VALIDATE_BOOLEAN
-        );
-    }
-
-    unset($incident);
-
-    // ==========================================
-    // 10. RETURN SUCCESS RESPONSE
-    // ==========================================
-
-    jsonResponse(200, [
-        'success' => true,
-        'message' => 'Emergency reports retrieved successfully.',
-        'count' => count($incidents),
-        'page' => $page,
-        'limit' => $limit,
-        'data' => $incidents
-    ]);
-
-} catch (Throwable $e) {
-
-    // Keep technical errors in Render logs.
-    error_log(
-        'MDRRMO incident list API error: ' . $e->getMessage()
-    );
-
-    jsonResponse(500, [
-        'success' => false,
-        'message' => 'Unable to retrieve incident reports. Check the Render server logs.'
-    ]);
+           throw new RuntimeException(
+               'Database connection failed.',
+               0,
+               $e
+           );
+       }
+   }
 }
