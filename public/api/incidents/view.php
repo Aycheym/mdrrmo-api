@@ -9,9 +9,13 @@ declare(strict_types=1);
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+$allowedOrigin = 'https://mdrrmo-constituents-bmwe.hatchable.site';
+if (($_SERVER['HTTP_ORIGIN'] ?? '') === $allowedOrigin) {
+    header('Access-Control-Allow-Origin: ' . $allowedOrigin);
+}
+header('Vary: Origin');
 header('Access-Control-Allow-Methods: GET, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, Accept');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 function mdrrmoIncidentViewResponse(int $statusCode, array $payload): never
@@ -50,7 +54,11 @@ try {
         ]);
     }
 
-    require_once __DIR__ . '/../../src/db_connect.php';
+    $dbHelperPath = dirname(__DIR__, 3) . '/src/db_connect.php';
+    if (!is_file($dbHelperPath)) {
+        throw new RuntimeException('Database helper file was not found at /var/www/src/db_connect.php.');
+    }
+    require_once $dbHelperPath;
 
     $pdo = getDatabaseConnection();
 
