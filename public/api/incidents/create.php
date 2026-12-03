@@ -40,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 try {
    // db_connection.php is in the repository's src directory.
-   require_once DIR . '/../../../src/db_connection.php';
+   require_once __DIR__ . '/../../src/db_connection.php';
 
    if (!function_exists('getDatabaseConnection')) {
        throw new RuntimeException(
@@ -258,4 +258,3 @@ try {
        'message' => 'Unable to save the emergency report. Check the Render server logs.'
    ]);
 }
-mdrrmo-emergency-uyf0.hatchable.site
