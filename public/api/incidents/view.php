@@ -91,6 +91,11 @@ try {
     }
 
     $incident['incident_id'] = (int)$incident['incident_id'];
+    $incidentYear = !empty($incident['reported_at'])
+        ? date('Y', strtotime((string)$incident['reported_at']))
+        : date('Y');
+    $incident['reference_number'] = 'MDRRMO-' . $incidentYear . '-' .
+        str_pad((string)$incident['incident_id'], 6, '0', STR_PAD_LEFT);
 
     if (isset($incident['persons_affected']) && is_numeric($incident['persons_affected'])) {
         $incident['persons_affected'] = (int)$incident['persons_affected'];
