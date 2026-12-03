@@ -8,7 +8,7 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 
 $allowedOrigins = [
-    'https://mdrrmo-community.hatchable.site'
+    'https://mdrrmo-constituents-bmwe.hatchable.site'
 ];
 
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
