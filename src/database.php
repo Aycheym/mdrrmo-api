@@ -161,10 +161,10 @@ try {
             latitude,
             longitude,
             gps_accuracy,
+            photo_path,
             status,
             reported_at,
-            updated_at,
-            photo_path,
+            updated_at
             (photo_data IS NOT NULL) AS photo_stored
         FROM public.emergency_incidents
         {$whereSQL}
