@@ -165,7 +165,6 @@ try {
             reported_at,
             updated_at,
             photo_path,
-            photo_mime_type,
             (photo_data IS NOT NULL) AS photo_stored
         FROM public.emergency_incidents
         {$whereSQL}
