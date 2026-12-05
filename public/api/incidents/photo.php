@@ -54,6 +54,30 @@ try {
     }
 
     $pdo = getDatabaseConnection();
+
+    // Preferred source: durable PostgreSQL evidence bytes.
+    $evidenceStmt = $pdo->prepare(
+        "SELECT mime_type, encode(photo_data, 'base64') AS photo_base64
+         FROM public.incident_evidence
+         WHERE incident_id = :incident_id
+         LIMIT 1"
+    );
+    $evidenceStmt->execute([':incident_id' => $incidentId]);
+    $evidence = $evidenceStmt->fetch(PDO::FETCH_ASSOC);
+
+    if ($evidence && !empty($evidence['photo_base64'])) {
+        $bytes = base64_decode((string)$evidence['photo_base64'], true);
+        $mime = (string)$evidence['mime_type'];
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+        if ($bytes !== false && in_array($mime, $allowedMimes, true)) {
+            header('Content-Type: ' . $mime);
+            header('Content-Length: ' . (string)strlen($bytes));
+            header('Content-Disposition: inline; filename="incident-' . $incidentId . '"');
+            echo $bytes;
+            exit;
+        }
+    }
     $stmt = $pdo->prepare(
         "SELECT photo_path
          FROM public.emergency_incidents
