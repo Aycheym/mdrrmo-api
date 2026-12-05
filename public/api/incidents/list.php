@@ -98,6 +98,17 @@ try {
 
     $pdo = getDatabaseConnection();
 
+    // Create durable evidence metadata storage before calculating photo availability.
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS public.incident_evidence (
+            incident_id BIGINT PRIMARY KEY,
+            mime_type TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            photo_data BYTEA NOT NULL,
+            uploaded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+
     if (!$pdo instanceof PDO) {
         throw new RuntimeException(
             'Invalid database connection.'
