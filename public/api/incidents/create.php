@@ -39,8 +39,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     ]);
 }
 
-// Declared before try so the catch block can remove a saved photo.
-$savedPhotoFile = null;
+// Database handle is retained for rollback if any part of the report/evidence save fails.
+$pdo = null;
 
 try {
     $dbHelperPath = dirname(__DIR__, 3) . '/src/db_connect.php';
@@ -151,30 +151,17 @@ try {
             respond(422, ['success' => false, 'message' => 'Upload a JPEG, PNG, WEBP, or GIF image.']);
         }
 
-        // Keep the original image bytes in PostgreSQL as durable evidence storage.
-        // The Render container filesystem is ephemeral, so local files alone are unsafe.
+        // Read the upload once. PostgreSQL is the durable source of evidence;
+        // do not depend on Render's temporary container filesystem.
         $photoMime = $mime;
         $photoBytes = file_get_contents($_FILES['photo']['tmp_name']);
-        if ($photoBytes === false) {
+        if ($photoBytes === false || $photoBytes === '') {
             throw new RuntimeException('Could not read uploaded photo bytes.');
         }
 
-        // Store a local copy as a best-effort cache; PostgreSQL is the durable source.
-        $uploadDir = dirname(__DIR__, 3) . '/uploads/incidents';
-
-        if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
-            throw new RuntimeException('Could not create upload directory.');
-        }
-
-        // Never use the client's filename.
+        // Keep a server-generated reference in the incident row for compatibility.
+        // The image itself is stored as BYTEA in public.incident_evidence.
         $fileName = bin2hex(random_bytes(16)) . '.' . $extensions[$mime];
-        $target = $uploadDir . '/' . $fileName;
-
-        if (!move_uploaded_file($_FILES['photo']['tmp_name'], $target)) {
-            throw new RuntimeException('Could not save uploaded photo.');
-        }
-
-        $savedPhotoFile = $target;
         $photoPath = 'uploads/incidents/' . $fileName;
     }
 
@@ -228,6 +215,8 @@ try {
         RETURNING incident_id, reported_at
     ";
 
+    // Keep the incident row and its evidence image atomic.
+    $pdo->beginTransaction();
     $stmt = $pdo->prepare($sql);
 
     $stmt->execute([
@@ -253,19 +242,22 @@ try {
         $evidenceStmt = $pdo->prepare(
             "INSERT INTO public.incident_evidence
                 (incident_id, mime_type, file_name, photo_data)
-             VALUES (:incident_id, :mime_type, :file_name, :photo_data)
+             VALUES (:incident_id, :mime_type, :file_name, decode(:photo_base64, 'base64'))
              ON CONFLICT (incident_id) DO UPDATE SET
                 mime_type = EXCLUDED.mime_type,
                 file_name = EXCLUDED.file_name,
                 photo_data = EXCLUDED.photo_data,
                 uploaded_at = CURRENT_TIMESTAMP"
         );
-        $evidenceStmt->bindValue(':incident_id', (int)$incident['incident_id'], PDO::PARAM_INT);
-        $evidenceStmt->bindValue(':mime_type', $photoMime, PDO::PARAM_STR);
-        $evidenceStmt->bindValue(':file_name', basename($photoPath), PDO::PARAM_STR);
-        $evidenceStmt->bindValue(':photo_data', $photoBytes, PDO::PARAM_LOB);
-        $evidenceStmt->execute();
+        $evidenceStmt->execute([
+            ':incident_id' => (int)$incident['incident_id'],
+            ':mime_type' => $photoMime,
+            ':file_name' => basename($photoPath),
+            ':photo_base64' => base64_encode($photoBytes)
+        ]);
     }
+
+    $pdo->commit();
 
     respond(201, [
         'success' => true,
@@ -276,8 +268,8 @@ try {
     ]);
 
 } catch (Throwable $e) {
-    if ($savedPhotoFile !== null && is_file($savedPhotoFile)) {
-        @unlink($savedPhotoFile);
+    if ($pdo instanceof PDO && $pdo->inTransaction()) {
+        $pdo->rollBack();
     }
 
     // Keep detailed errors in Render logs, not in the public response.
