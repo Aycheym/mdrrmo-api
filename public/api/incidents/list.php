@@ -157,8 +157,7 @@ try {
     // 8. RETRIEVE INCIDENTS
     // ==========================================
 
-    // The table has no photo_data column, so photo_stored is based on
-    // photo_path. A comma is required after updated_at.
+    // photo_stored must reflect durable evidence bytes, not merely a stale path.
     $sql = "
         SELECT
             incident_id,
@@ -172,7 +171,11 @@ try {
             status,
             reported_at,
             updated_at,
-            (photo_path IS NOT NULL AND photo_path <> '') AS photo_stored
+            EXISTS (
+                SELECT 1
+                FROM public.incident_evidence evidence
+                WHERE evidence.incident_id = emergency_incidents.incident_id
+            ) AS photo_stored
         FROM public.emergency_incidents
         {$whereSQL}
         ORDER BY reported_at DESC NULLS LAST, incident_id DESC
