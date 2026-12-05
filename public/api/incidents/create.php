@@ -122,6 +122,8 @@ try {
      * name. The relative path is stored in photo_path.
      */
     $photoPath = null;
+    $photoMime = null;
+    $photoBytes = null;
 
     if (
         isset($_FILES['photo']) &&
@@ -149,7 +151,15 @@ try {
             respond(422, ['success' => false, 'message' => 'Upload a JPEG, PNG, WEBP, or GIF image.']);
         }
 
-        // Store uploaded photos outside Apache's public document root.
+        // Keep the original image bytes in PostgreSQL as durable evidence storage.
+        // The Render container filesystem is ephemeral, so local files alone are unsafe.
+        $photoMime = $mime;
+        $photoBytes = file_get_contents($_FILES['photo']['tmp_name']);
+        if ($photoBytes === false) {
+            throw new RuntimeException('Could not read uploaded photo bytes.');
+        }
+
+        // Store a local copy as a best-effort cache; PostgreSQL is the durable source.
         $uploadDir = dirname(__DIR__, 3) . '/uploads/incidents';
 
         if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
@@ -169,6 +179,17 @@ try {
     }
 
     $pdo = getDatabaseConnection();
+
+    // Durable evidence store. The Render container filesystem is not persistent.
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS public.incident_evidence (
+            incident_id BIGINT PRIMARY KEY,
+            mime_type TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            photo_data BYTEA NOT NULL,
+            uploaded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
 
     // geom is NOT NULL: ST_MakePoint takes longitude first, then latitude.
     $sql = "
@@ -225,6 +246,25 @@ try {
 
     if (!$incident) {
         throw new RuntimeException('The database did not return the newly created incident.');
+    }
+
+    // Store image bytes in PostgreSQL so they survive container restarts and deploys.
+    if ($photoBytes !== null && $photoMime !== null && $photoPath !== null) {
+        $evidenceStmt = $pdo->prepare(
+            "INSERT INTO public.incident_evidence
+                (incident_id, mime_type, file_name, photo_data)
+             VALUES (:incident_id, :mime_type, :file_name, :photo_data)
+             ON CONFLICT (incident_id) DO UPDATE SET
+                mime_type = EXCLUDED.mime_type,
+                file_name = EXCLUDED.file_name,
+                photo_data = EXCLUDED.photo_data,
+                uploaded_at = CURRENT_TIMESTAMP"
+        );
+        $evidenceStmt->bindValue(':incident_id', (int)$incident['incident_id'], PDO::PARAM_INT);
+        $evidenceStmt->bindValue(':mime_type', $photoMime, PDO::PARAM_STR);
+        $evidenceStmt->bindValue(':file_name', basename($photoPath), PDO::PARAM_STR);
+        $evidenceStmt->bindValue(':photo_data', $photoBytes, PDO::PARAM_LOB);
+        $evidenceStmt->execute();
     }
 
     respond(201, [
