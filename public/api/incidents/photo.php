@@ -55,6 +55,17 @@ try {
 
     $pdo = getDatabaseConnection();
 
+    // Ensure the durable evidence table exists before querying it.
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS public.incident_evidence (
+            incident_id BIGINT PRIMARY KEY,
+            mime_type TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            photo_data BYTEA NOT NULL,
+            uploaded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+
     // Preferred source: durable PostgreSQL evidence bytes.
     $evidenceStmt = $pdo->prepare(
         "SELECT mime_type, encode(photo_data, 'base64') AS photo_base64
